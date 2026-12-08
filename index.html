@@ -1,210 +1,241 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>ATC Radar</title>
-  <style>
-    * { margin: 0; padding: 0; box-sizing: border-box; }
-    body {
-      background-color: #030a04;
-      color: #00ff41;
-      font-family: 'Courier New', Courier, monospace;
-      overflow: hidden;
-      display: flex;
-      justify-content: center;
-      align-items: center;
-      height: 100vh;
-      width: 100vw;
-    }
-    canvas { display: block; }
-    #hud {
-      position: absolute;
-      top: 14px;
-      left: 16px;
-      font-size: 13px;
-      line-height: 1.4;
-      text-shadow: 0 0 6px #00ff41;
-      pointer-events: none;
-    }
-    #status {
-      position: absolute;
-      bottom: 14px;
-      right: 16px;
-      font-size: 12px;
-      opacity: 0.8;
-      pointer-events: none;
-    }
-  </style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>ATC Radar</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background-color: #030a04;
+    color: #00ff41;
+    font-family: 'Courier New', Courier, monospace;
+    overflow: hidden;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    height: 100vh;
+    width: 100vw;
+  }
+  canvas { display: block; }
+  #hud {
+    position: absolute;
+    top: 14px;
+    left: 16px;
+    font-size: 13px;
+    line-height: 1.4;
+    text-shadow: 0 0 6px #00ff41;
+    pointer-events: none;
+  }
+  #status {
+    position: absolute;
+    bottom: 14px;
+    right: 16px;
+    font-size: 12px;
+    opacity: 0.9;
+    pointer-events: none;
+    max-width: 80vw;
+    text-align: right;
+  }
+</style>
 </head>
 <body>
-  <div id="hud">
-    <div id="loc">LOC: ACQUIRING POSITION...</div>
-    <div>RNG: 60 NM (RINGS: 15/30/60)</div>
-    <div id="count">TRG: SCANNING...</div>
-  </div>
-  <div id="status">INIT...</div>
-  <canvas id="radar"></canvas>
 
-  <script>
-    // Default fallback coordinates (Glassford)
-    let centerLat = 55.702;
-    let centerLon = -4.028;
-    const MAX_RANGE_NM = 60;
+<div id="hud">
+  <div id="loc">LOC: ACQUIRING POSITION...</div>
+  <div>RNG: 60 NM (RINGS: 15/30/60)</div>
+  <div id="count">TRG: SCANNING...</div>
+</div>
+<div id="status">INIT...</div>
+<canvas id="radar"></canvas>
 
-    const canvas = document.getElementById('radar');
-    const ctx = canvas.getContext('2d');
-    const locEl = document.getElementById('loc');
-    const countEl = document.getElementById('count');
-    const statusEl = document.getElementById('status');
+<script>
+// Default fallback coordinates (Glassford)
+let centerLat = 55.702;
+let centerLon = -4.028;
+const MAX_RANGE_NM = 60;
 
-    let width, height, cx, cy, radius;
-    let sweepAngle = 0;
-    let aircraft = [];
+const canvas = document.getElementById('radar');
+const ctx = canvas.getContext('2d');
+const locEl = document.getElementById('loc');
+const countEl = document.getElementById('count');
+const statusEl = document.getElementById('status');
 
-    function resize() {
-      width = canvas.width = window.innerWidth;
-      height = canvas.height = window.innerHeight;
-      cx = width / 2;
-      cy = height / 2;
-      radius = Math.min(cx, cy) * 0.92;
+let width, height, cx, cy, radius;
+let sweepAngle = 0;
+let aircraft = [];
+
+function resize() {
+  width = canvas.width = window.innerWidth;
+  height = canvas.height = window.innerHeight;
+  cx = width / 2;
+  cy = height / 2;
+  radius = Math.min(cx, cy) * 0.92;
+}
+window.addEventListener('resize', resize);
+resize();
+
+// Auto-detect location via IP
+async function detectLocation() {
+  try {
+    const res = await fetch('https://ipapi.co');
+    const data = await res.json();
+    if (data.latitude && data.longitude) {
+      centerLat = parseFloat(data.latitude);
+      centerLon = parseFloat(data.longitude);
+      const city = (data.city || 'AUTO').toUpperCase();
+      locEl.textContent = `LOC: ${city} (${centerLat.toFixed(2)}N ${Math.abs(centerLon).toFixed(2)}W)`;
+      return;
     }
-    window.addEventListener('resize', resize);
-    resize();
+  } catch (e) {}
+  locEl.textContent = `LOC: GLASSFORD (${centerLat.toFixed(2)}N ${Math.abs(centerLon).toFixed(2)}W)`;
+}
 
-    // Auto-detect approximate location via IP address
-    async function detectLocation() {
-      try {
-        const res = await fetch('https://ipapi.co');
-        const data = await res.json();
-        if (data.latitude && data.longitude) {
-          centerLat = parseFloat(data.latitude);
-          centerLon = parseFloat(data.longitude);
-          const city = (data.city || 'AUTO').toUpperCase();
-          locEl.textContent = `LOC: ${city} (${centerLat.toFixed(2)}N ${Math.abs(centerLon).toFixed(2)}W)`;
-          return;
-        }
-      } catch (e) {}
-      // Fallback display if offline or rate-limited
-      locEl.textContent = `LOC: GLASSFORD (${centerLat.toFixed(2)}N ${Math.abs(centerLon).toFixed(2)}W)`;
-    }
+function latLonToXY(lat, lon) {
+  const dLat = (lat - centerLat) * 60;
+  const dLon = (lon - centerLon) * 60 * Math.cos(centerLat * Math.PI / 180);
+  const scale = radius / MAX_RANGE_NM;
+  return {
+    x: cx + (dLon * scale),
+    y: cy - (dLat * scale),
+    dist: Math.sqrt(dLat * dLat + dLon * dLon)
+  };
+}
 
-    function latLonToXY(lat, lon) {
-      const dLat = (lat - centerLat) * 60;
-      const dLon = (lon - centerLon) * 60 * Math.cos(centerLat * Math.PI / 180);
-      const scale = radius / MAX_RANGE_NM;
-      return {
-        x: cx + (dLon * scale),
-        y: cy - (dLat * scale),
-        dist: Math.sqrt(dLat * dLat + dLon * dLon)
-      };
-    }
+// Fetch live aircraft from OpenSky Network (CORS-enabled for browsers)
+async function fetchAircraft() {
+  // Calculate bounding box (~65 NM around center)
+  const degLat = (MAX_RANGE_NM + 5) / 60;
+  const degLon = (MAX_RANGE_NM + 5) / (60 * Math.cos(centerLat * Math.PI / 180));
+  const lamin = (centerLat - degLat).toFixed(4);
+  const lamax = (centerLat + degLat).toFixed(4);
+  const lomin = (centerLon - degLon).toFixed(4);
+  const lomax = (centerLon + degLon).toFixed(4);
 
-    async function fetchAircraft() {
-      try {
-        const res = await fetch(`https://adsb.lol{centerLat}/lon/${centerLon}/dist/${MAX_RANGE_NM}`);
-        const data = await res.json();
-        aircraft = (data.ac || []).filter(p => p.lat && p.lon);
-        countEl.textContent = `TRG: ${aircraft.length} ACTIVE`;
-        const now = new Date();
-        statusEl.textContent = `UPD: ${now.toTimeString().slice(0, 8)}`;
-      } catch (err) {
-        statusEl.textContent = 'WAITING FOR WIFI...';
-      }
-    }
+  const url = `https://opensky-network.org{lamin}&lomin=${lomin}&lamax=${lamax}&lomax=${lomax}`;
 
-    async function init() {
-      await detectLocation();
-      fetchAircraft();
-      setInterval(fetchAircraft, 5000);
-    }
-    init();
+  try {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
 
-    function draw() {
-      ctx.fillStyle = 'rgba(3, 10, 4, 0.18)';
-      ctx.fillRect(0, 0, width, height);
+    // Parse OpenSky state vectors: [0]=icao24, [1]=callsign, [5]=lon, [6]=lat, [7]=baro_alt_m, [8]=on_ground, [10]=track
+    aircraft = (data.states || [])
+      .filter(s => s[5] !== null && s[6] !== null && !s[8])
+      .map(s => ({
+        hex: s[0],
+        flight: (s[1] || s[0] || '').trim(),
+        lon: s[5],
+        lat: s[6],
+        alt_ft: s[7] ? Math.round(s[7] * 3.28084) : null,
+        track: s[10]
+      }));
 
-      // Range rings (15, 30, 60 NM - balanced for both Central Belt & Highlands)
-      ctx.strokeStyle = 'rgba(0, 255, 65, 0.25)';
-      ctx.lineWidth = 1;
-      [15, 30, 60].forEach(nm => {
-        const r = (nm / MAX_RANGE_NM) * radius;
-        ctx.beginPath();
-        ctx.arc(cx, cy, r, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.fillStyle = 'rgba(0, 255, 65, 0.5)';
-        ctx.font = '11px Courier New';
-        ctx.fillText(`${nm}NM`, cx + 4, cy - r + 12);
-      });
+    countEl.textContent = `TRG: ${aircraft.length} ACTIVE`;
+    const now = new Date();
+    statusEl.textContent = `UPD: ${now.toTimeString().slice(0,8)}`;
+  } catch (err) {
+    statusEl.textContent = `ERR: ${err.message || err}`;
+  }
+}
 
-      // Crosshairs
+async function init() {
+  await detectLocation();
+  fetchAircraft();
+  // Refresh every 10 seconds (stays well within OpenSky anonymous rate limits)
+  setInterval(fetchAircraft, 10000);
+}
+
+init();
+
+function draw() {
+  ctx.fillStyle = 'rgba(3, 10, 4, 0.18)';
+  ctx.fillRect(0, 0, width, height);
+
+  // Range rings (15, 30, 60 NM)
+  ctx.strokeStyle = 'rgba(0, 255, 65, 0.25)';
+  ctx.lineWidth = 1;
+  [15, 30, 60].forEach(nm => {
+    const r = (nm / MAX_RANGE_NM) * radius;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.fillStyle = 'rgba(0, 255, 65, 0.5)';
+    ctx.font = '11px Courier New';
+    ctx.fillText(`${nm}NM`, cx + 4, cy - r + 12);
+  });
+
+  // Crosshairs
+  ctx.beginPath();
+  ctx.moveTo(cx - radius, cy);
+  ctx.lineTo(cx + radius, cy);
+  ctx.moveTo(cx, cy - radius);
+  ctx.lineTo(cx, cy + radius);
+  ctx.stroke();
+
+  // Rotating sweep beam
+  sweepAngle = (sweepAngle + 0.025) % (Math.PI * 2);
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(sweepAngle);
+  
+  const sweepGrad = ctx.createLinearGradient(0, 0, radius, 0);
+  sweepGrad.addColorStop(0, 'rgba(0, 255, 65, 0.35)');
+  sweepGrad.addColorStop(1, 'rgba(0, 255, 65, 0.05)');
+  
+  ctx.fillStyle = sweepGrad;
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.arc(0, 0, radius, -0.25, 0);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.strokeStyle = 'rgba(0, 255, 65, 0.8)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.lineTo(radius, 0);
+  ctx.stroke();
+  ctx.restore();
+
+  // Plot Aircraft
+  aircraft.forEach(plane => {
+    const pos = latLonToXY(plane.lat, plane.lon);
+    if (pos.dist > MAX_RANGE_NM) return;
+
+    ctx.fillStyle = '#00ff41';
+    ctx.shadowColor = '#00ff41';
+    ctx.shadowBlur = 8;
+    ctx.beginPath();
+    ctx.arc(pos.x, pos.y, 3.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+
+    if (plane.track !== null && plane.track !== undefined) {
+      const rad = (plane.track - 90) * Math.PI / 180;
+      ctx.strokeStyle = '#00ff41';
+      ctx.lineWidth = 1.2;
       ctx.beginPath();
-      ctx.moveTo(cx - radius, cy);
-      ctx.lineTo(cx + radius, cy);
-      ctx.moveTo(cx, cy - radius);
-      ctx.lineTo(cx, cy + radius);
+      ctx.moveTo(pos.x, pos.y);
+      ctx.lineTo(pos.x + Math.cos(rad) * 14, pos.y + Math.sin(rad) * 14);
       ctx.stroke();
-
-      // Rotating sweep beam
-      sweepAngle = (sweepAngle + 0.025) % (Math.PI * 2);
-      ctx.save();
-      ctx.translate(cx, cy);
-      ctx.rotate(sweepAngle);
-      const sweepGrad = ctx.createLinearGradient(0, 0, radius, 0);
-      sweepGrad.addColorStop(0, 'rgba(0, 255, 65, 0.35)');
-      sweepGrad.addColorStop(1, 'rgba(0, 255, 65, 0.05)');
-      ctx.fillStyle = sweepGrad;
-      ctx.beginPath();
-      ctx.moveTo(0, 0);
-      ctx.arc(0, 0, radius, -0.25, 0);
-      ctx.closePath();
-      ctx.fill();
-
-      ctx.strokeStyle = 'rgba(0, 255, 65, 0.8)';
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.moveTo(0, 0);
-      ctx.lineTo(radius, 0);
-      ctx.stroke();
-      ctx.restore();
-
-      // Plot Aircraft
-      aircraft.forEach(plane => {
-        const pos = latLonToXY(plane.lat, plane.lon);
-        if (pos.dist > MAX_RANGE_NM) return;
-
-        ctx.fillStyle = '#00ff41';
-        ctx.shadowColor = '#00ff41';
-        ctx.shadowBlur = 8;
-        ctx.beginPath();
-        ctx.arc(pos.x, pos.y, 3.5, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.shadowBlur = 0;
-
-        if (plane.track !== undefined) {
-          const rad = (plane.track - 90) * Math.PI / 180;
-          ctx.strokeStyle = '#00ff41';
-          ctx.lineWidth = 1.2;
-          ctx.beginPath();
-          ctx.moveTo(pos.x, pos.y);
-          ctx.lineTo(pos.x + Math.cos(rad) * 14, pos.y + Math.sin(rad) * 14);
-          ctx.stroke();
-        }
-
-        const callsign = (plane.flight || plane.hex || '').trim();
-        const alt = plane.alt_baro ? `${Math.round(plane.alt_baro / 100)}FL` : '';
-        ctx.fillStyle = '#a8ffbe';
-        ctx.font = '11px Courier New';
-        ctx.fillText(callsign, pos.x + 7, pos.y - 2);
-        if (alt) {
-          ctx.fillStyle = 'rgba(0, 255, 65, 0.75)';
-          ctx.fillText(alt, pos.x + 7, pos.y + 9);
-        }
-      });
-
-      requestAnimationFrame(draw);
     }
-    draw();
-  </script>
+
+    const alt = plane.alt_ft ? `${Math.round(plane.alt_ft / 100)}FL` : '';
+    ctx.fillStyle = '#a8ffbe';
+    ctx.font = '11px Courier New';
+    ctx.fillText(plane.flight, pos.x + 7, pos.y - 2);
+    if (alt) {
+      ctx.fillStyle = 'rgba(0, 255, 65, 0.75)';
+      ctx.fillText(alt, pos.x + 7, pos.y + 9);
+    }
+  });
+
+  requestAnimationFrame(draw);
+}
+
+draw();
+</script>
 </body>
 </html>
