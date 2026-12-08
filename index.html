@@ -75,7 +75,7 @@ function resize() {
 window.addEventListener('resize', resize);
 resize();
 
-// Auto-detect location via IP
+// Auto-detect approximate location via IP
 async function detectLocation() {
   try {
     const res = await fetch('https://ipapi.co');
@@ -102,48 +102,39 @@ function latLonToXY(lat, lon) {
   };
 }
 
-// Fetch live aircraft from OpenSky Network (CORS-enabled for browsers)
+// Fetch live aircraft via CORS-enabled relays
 async function fetchAircraft() {
-  // Calculate bounding box (~65 NM around center)
-  const degLat = (MAX_RANGE_NM + 5) / 60;
-  const degLon = (MAX_RANGE_NM + 5) / (60 * Math.cos(centerLat * Math.PI / 180));
-  const lamin = (centerLat - degLat).toFixed(4);
-  const lamax = (centerLat + degLat).toFixed(4);
-  const lomin = (centerLon - degLon).toFixed(4);
-  const lomax = (centerLon + degLon).toFixed(4);
+  const targetUrl = `https://adsb.lol{centerLat}/lon/${centerLon}/dist/${MAX_RANGE_NM}`;
+  const backupUrl = `https://airplanes.live{centerLat}/${centerLon}/${MAX_RANGE_NM}`;
 
-  const url = `https://opensky-network.org{lamin}&lomin=${lomin}&lamax=${lamax}&lomax=${lomax}`;
+  const relays = [
+    `https://allorigins.win{encodeURIComponent(targetUrl)}`,
+    `https://corsproxy.io{encodeURIComponent(targetUrl)}`,
+    `https://allorigins.win{encodeURIComponent(backupUrl)}`
+  ];
 
-  try {
-    const res = await fetch(url);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = await res.json();
-
-    // Parse OpenSky state vectors: [0]=icao24, [1]=callsign, [5]=lon, [6]=lat, [7]=baro_alt_m, [8]=on_ground, [10]=track
-    aircraft = (data.states || [])
-      .filter(s => s[5] !== null && s[6] !== null && !s[8])
-      .map(s => ({
-        hex: s[0],
-        flight: (s[1] || s[0] || '').trim(),
-        lon: s[5],
-        lat: s[6],
-        alt_ft: s[7] ? Math.round(s[7] * 3.28084) : null,
-        track: s[10]
-      }));
-
-    countEl.textContent = `TRG: ${aircraft.length} ACTIVE`;
-    const now = new Date();
-    statusEl.textContent = `UPD: ${now.toTimeString().slice(0,8)}`;
-  } catch (err) {
-    statusEl.textContent = `ERR: ${err.message || err}`;
+  let lastError = '';
+  for (const url of relays) {
+    try {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      aircraft = (data.ac || []).filter(p => p.lat && p.lon);
+      countEl.textContent = `TRG: ${aircraft.length} ACTIVE`;
+      const now = new Date();
+      statusEl.textContent = `UPD: ${now.toTimeString().slice(0,8)}`;
+      return;
+    } catch (err) {
+      lastError = err.message || String(err);
+    }
   }
+  statusEl.textContent = `ERR: ${lastError}`;
 }
 
 async function init() {
   await detectLocation();
   fetchAircraft();
-  // Refresh every 10 seconds (stays well within OpenSky anonymous rate limits)
-  setInterval(fetchAircraft, 10000);
+  setInterval(fetchAircraft, 6000);
 }
 
 init();
@@ -212,7 +203,7 @@ function draw() {
     ctx.fill();
     ctx.shadowBlur = 0;
 
-    if (plane.track !== null && plane.track !== undefined) {
+    if (plane.track !== undefined) {
       const rad = (plane.track - 90) * Math.PI / 180;
       ctx.strokeStyle = '#00ff41';
       ctx.lineWidth = 1.2;
@@ -222,10 +213,11 @@ function draw() {
       ctx.stroke();
     }
 
-    const alt = plane.alt_ft ? `${Math.round(plane.alt_ft / 100)}FL` : '';
+    const callsign = (plane.flight || plane.hex || '').trim();
+    const alt = plane.alt_baro ? `${Math.round(plane.alt_baro / 100)}FL` : '';
     ctx.fillStyle = '#a8ffbe';
     ctx.font = '11px Courier New';
-    ctx.fillText(plane.flight, pos.x + 7, pos.y - 2);
+    ctx.fillText(callsign, pos.x + 7, pos.y - 2);
     if (alt) {
       ctx.fillStyle = 'rgba(0, 255, 65, 0.75)';
       ctx.fillText(alt, pos.x + 7, pos.y + 9);
