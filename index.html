@@ -64,8 +64,12 @@ let centerLat = 55.702;
 let centerLon = -4.028;
 const MAX_RANGE_NM = 60;
 
-// Known Scottish Air Ambulance / SCAA registrations (plus any HLE / HELIMED callsign)
-const HEMS_REGS = ['G-GSAS', 'G-XSAS', 'G-SASD', 'G-SASC', 'G-SCAA', 'G-PSCA', 'G-NSCA'];
+// Known Scottish Air Ambulance / Gama Aviation registrations
+const GAMA_HEMS_REGS = [
+  'G-ISAS', 'G-WSAS', 'G-GSAS', 'G-XSAS',
+  'G-SASA', 'G-SASB', 'G-SASC', 'G-SASD', 'G-SASE', 'G-SASF',
+  'G-SCAA', 'G-PSCA', 'G-NSCA'
+];
 
 const canvas = document.getElementById('radar');
 const ctx = canvas.getContext('2d');
@@ -88,15 +92,18 @@ function resize() {
 window.addEventListener('resize', resize);
 resize();
 
-// Check if an aircraft is an Air Ambulance (HEMS)
-function isAirAmbulance(plane) {
+// Check if aircraft is Gama Aviation / Scottish Air Ambulance
+function isGamaOrHems(plane) {
   const cs = (plane.flight || '').trim().toUpperCase();
   const reg = (plane.r || '').trim().toUpperCase();
   const sq = String(plane.squawk || '').trim();
 
-  if (cs.indexOf('HLE') === 0 || cs.indexOf('HELIMED') === 0) return true;
+  // HLE02 (Inverness), HLE05 (Glasgow), HELIMED, or GMA (Gama Aviation)
+  if (cs.indexOf('HLE') === 0 || cs.indexOf('HELIMED') === 0 || cs.indexOf('GMA') === 0) return true;
+  // Emergency HEMS squawk
   if (sq === '0020') return true;
-  if (HEMS_REGS.indexOf(reg) !== -1) return true;
+  // Any G-SAS* or known Scottish Air Ambulance registration
+  if (reg.indexOf('G-SAS') === 0 || GAMA_HEMS_REGS.indexOf(reg) !== -1) return true;
   return false;
 }
 
@@ -139,15 +146,16 @@ async function fetchAircraft() {
     const data = await res.json();
     aircraft = (data.ac || []).filter(function(p) { return p.lat && p.lon; });
     
-    // Check for active Air Ambulances in range
-    const hemsList = aircraft.filter(isAirAmbulance);
+    const hemsList = aircraft.filter(isGamaOrHems);
     countEl.textContent = "TRG: " + aircraft.length + " ACTIVE";
     
     if (hemsList.length > 0) {
       const names = hemsList.map(function(p) {
-        return (p.flight || p.r || p.hex || 'HEMS').trim();
+        const cs = (p.flight || '').trim();
+        const reg = (p.r || '').trim();
+        return cs && reg && cs !== reg ? cs + " (" + reg + ")" : (cs || reg || p.hex);
       }).join(', ');
-      hemsHudEl.textContent = "MEDEVAC: " + names;
+      hemsHudEl.textContent = "GAMA/HEMS: " + names;
     } else {
       hemsHudEl.textContent = "";
     }
@@ -229,7 +237,7 @@ function draw() {
   ctx.stroke();
   ctx.restore();
 
-  // Pulsing ring radius for Air Ambulances
+  // Pulsing ring radius for Gama / Air Ambulances
   const pulseRadius = 10 + Math.sin(Date.now() / 220) * 4;
 
   // Plot Aircraft
@@ -237,12 +245,12 @@ function draw() {
     const pos = latLonToXY(plane.lat, plane.lon);
     if (pos.dist > MAX_RANGE_NM) return;
 
-    const hems = isAirAmbulance(plane);
-    const blipColor = hems ? '#ffb700' : '#00ff41';
-    const textColor = hems ? '#ffd56b' : '#d8ffe2';
+    const highlighted = isGamaOrHems(plane);
+    const blipColor = highlighted ? '#ffb700' : '#00ff41';
+    const textColor = highlighted ? '#ffd56b' : '#d8ffe2';
 
-    // Pulsing highlight ring if Air Ambulance
-    if (hems) {
+    // Pulsing highlight ring if Gama / Air Ambulance
+    if (highlighted) {
       ctx.strokeStyle = 'rgba(255, 183, 0, 0.85)';
       ctx.lineWidth = 2;
       ctx.beginPath();
@@ -253,9 +261,9 @@ function draw() {
     // Aircraft blip
     ctx.fillStyle = blipColor;
     ctx.shadowColor = blipColor;
-    ctx.shadowBlur = hems ? 14 : 10;
+    ctx.shadowBlur = highlighted ? 14 : 10;
     ctx.beginPath();
-    ctx.arc(pos.x, pos.y, hems ? 5.5 : 4.5, 0, Math.PI * 2);
+    ctx.arc(pos.x, pos.y, highlighted ? 5.5 : 4.5, 0, Math.PI * 2);
     ctx.fill();
     ctx.shadowBlur = 0;
 
@@ -263,7 +271,7 @@ function draw() {
     if (plane.track !== undefined) {
       const rad = (plane.track - 90) * Math.PI / 180;
       ctx.strokeStyle = blipColor;
-      ctx.lineWidth = hems ? 2.2 : 1.6;
+      ctx.lineWidth = highlighted ? 2.2 : 1.6;
       ctx.beginPath();
       ctx.moveTo(pos.x, pos.y);
       ctx.lineTo(pos.x + Math.cos(rad) * 18, pos.y + Math.sin(rad) * 18);
@@ -274,7 +282,7 @@ function draw() {
     const callsign = (plane.flight || plane.r || plane.hex || '').trim();
     const alt = plane.alt_baro ? Math.round(plane.alt_baro / 100) + "FL" : '';
     
-    drawLabel(callsign, pos.x + 11, pos.y - 2, textColor, hems ? 'bold 16px Courier New' : 'bold 15px Courier New');
+    drawLabel(callsign, pos.x + 11, pos.y - 2, textColor, highlighted ? 'bold 16px Courier New' : 'bold 15px Courier New');
     if (alt) {
       drawLabel(alt, pos.x + 11, pos.y + 14, blipColor, 'bold 13px Courier New');
     }
