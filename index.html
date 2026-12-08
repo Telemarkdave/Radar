@@ -102,28 +102,37 @@ function latLonToXY(lat, lon) {
   };
 }
 
-// Fetch live aircraft via CORS-enabled relays
+// Fetch live aircraft using clean unencoded proxy relays + allorigins JSON wrapper
 async function fetchAircraft() {
-  const targetUrl = `https://adsb.lol{centerLat}/lon/${centerLon}/dist/${MAX_RANGE_NM}`;
-  const backupUrl = `https://airplanes.live{centerLat}/${centerLon}/${MAX_RANGE_NM}`;
+  const latStr = Number(centerLat).toFixed(3);
+  const lonStr = Number(centerLon).toFixed(3);
+  const targetUrl = `https://adsb.lol{latStr}/lon/${lonStr}/dist/${MAX_RANGE_NM}`;
 
-  const relays = [
-    `https://allorigins.win{encodeURIComponent(targetUrl)}`,
-    `https://corsproxy.io{encodeURIComponent(targetUrl)}`,
-    `https://allorigins.win{encodeURIComponent(backupUrl)}`
+  const attempts = [
+    async () => {
+      const res = await fetch(`https://codetabs.com{targetUrl}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return await res.json();
+    },
+    async () => {
+      const res = await fetch(`https://allorigins.win{encodeURIComponent(targetUrl)}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const wrapper = await res.json();
+      return JSON.parse(wrapper.contents);
+    }
   ];
 
   let lastError = '';
-  for (const url of relays) {
+  for (const attempt of attempts) {
     try {
-      const res = await fetch(url);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
-      aircraft = (data.ac || []).filter(p => p.lat && p.lon);
-      countEl.textContent = `TRG: ${aircraft.length} ACTIVE`;
-      const now = new Date();
-      statusEl.textContent = `UPD: ${now.toTimeString().slice(0,8)}`;
-      return;
+      const data = await attempt();
+      if (data && Array.isArray(data.ac)) {
+        aircraft = data.ac.filter(p => p.lat && p.lon);
+        countEl.textContent = `TRG: ${aircraft.length} ACTIVE`;
+        const now = new Date();
+        statusEl.textContent = `UPD: ${now.toTimeString().slice(0,8)}`;
+        return;
+      }
     } catch (err) {
       lastError = err.message || String(err);
     }
