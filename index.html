@@ -43,6 +43,18 @@
     max-width: 80vw;
     text-align: right;
   }
+  #dimmer {
+    position: fixed;
+    inset: 0;
+    background: #000000;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 1.2s ease;
+    z-index: 999;
+  }
+  #dimmer.dimmed {
+    opacity: 0.48;
+  }
 </style>
 </head>
 <body>
@@ -54,6 +66,7 @@
   <div id="hems-hud"></div>
 </div>
 <div id="status">INIT...</div>
+<div id="dimmer"></div>
 <canvas id="radar"></canvas>
 
 <script>
@@ -63,6 +76,24 @@ const WORKER_URL = ["https://radar-proxy", "howiethed", "workers", "dev"].join("
 let centerLat = 55.702;
 let centerLon = -4.028;
 const MAX_RANGE_NM = 40;
+
+// Touch-to-brighten timer (dims after 30 seconds of inactivity)
+const IDLE_DIM_MS = 30000;
+const dimmerEl = document.getElementById('dimmer');
+let dimTimer = null;
+
+function wakeScreen() {
+  dimmerEl.classList.remove('dimmed');
+  clearTimeout(dimTimer);
+  dimTimer = setTimeout(function() {
+    dimmerEl.classList.add('dimmed');
+  }, IDLE_DIM_MS);
+}
+
+['touchstart', 'mousedown', 'mousemove', 'keydown'].forEach(function(evt) {
+  window.addEventListener(evt, wakeScreen, { passive: true });
+});
+wakeScreen();
 
 // Known Scottish Air Ambulance / Gama Aviation registrations
 const GAMA_HEMS_REGS = [
@@ -81,6 +112,7 @@ const statusEl = document.getElementById('status');
 let width, height, cx, cy, radius;
 let sweepAngle = 0;
 let aircraft = [];
+let lastFetchTime = Date.now();
 
 function resize() {
   width = canvas.width = window.innerWidth;
@@ -92,22 +124,17 @@ function resize() {
 window.addEventListener('resize', resize);
 resize();
 
-// Check if aircraft is Gama Aviation / Scottish Air Ambulance
 function isGamaOrHems(plane) {
   const cs = (plane.flight || '').trim().toUpperCase();
   const reg = (plane.r || '').trim().toUpperCase();
   const sq = String(plane.squawk || '').trim();
 
-  // HLE02 (Inverness), HLE05 (Glasgow), HELIMED, or GMA (Gama Aviation)
   if (cs.indexOf('HLE') === 0 || cs.indexOf('HELIMED') === 0 || cs.indexOf('GMA') === 0) return true;
-  // Emergency HEMS squawk
   if (sq === '0020') return true;
-  // Any G-SAS* or known Scottish Air Ambulance registration
   if (reg.indexOf('G-SAS') === 0 || GAMA_HEMS_REGS.indexOf(reg) !== -1) return true;
   return false;
 }
 
-// Auto-detect approximate location via IP
 async function detectLocation() {
   try {
     const ipHost = ["https://ipwho", "is"].join(".");
@@ -124,9 +151,19 @@ async function detectLocation() {
   locEl.textContent = "LOC: GLASSFORD (" + centerLat.toFixed(2) + "N " + Math.abs(centerLon).toFixed(2) + "W)";
 }
 
-function latLonToXY(lat, lon) {
-  const dLat = (lat - centerLat) * 60;
-  const dLon = (lon - centerLon) * 60 * Math.cos(centerLat * Math.PI / 180);
+// Convert Lat/Lon + Dead Reckoning drift (from ground speed & heading) to screen X/Y
+function getPlaneScreenPos(plane, elapsedHours) {
+  let dLat = (plane.lat - centerLat) * 60;
+  let dLon = (plane.lon - centerLon) * 60 * Math.cos(centerLat * Math.PI / 180);
+
+  // Smooth dead-reckoning interpolation between API updates
+  if (plane.gs && plane.track !== undefined && elapsedHours > 0) {
+    const distNM = plane.gs * elapsedHours;
+    const rad = plane.track * Math.PI / 180;
+    dLat += distNM * Math.cos(rad);
+    dLon += distNM * Math.sin(rad);
+  }
+
   const scale = radius / MAX_RANGE_NM;
   return {
     x: cx + (dLon * scale),
@@ -145,6 +182,7 @@ async function fetchAircraft() {
     if (!res.ok) throw new Error("HTTP " + res.status);
     const data = await res.json();
     aircraft = (data.ac || []).filter(function(p) { return p.lat && p.lon; });
+    lastFetchTime = Date.now();
     
     const hemsList = aircraft.filter(isGamaOrHems);
     countEl.textContent = "TRG: " + aircraft.length + " ACTIVE";
@@ -156,6 +194,7 @@ async function fetchAircraft() {
         return cs && reg && cs !== reg ? cs + " (" + reg + ")" : (cs || reg || p.hex);
       }).join(', ');
       hemsHudEl.textContent = "GAMA/HEMS: " + names;
+      wakeScreen();
     } else {
       hemsHudEl.textContent = "";
     }
@@ -170,12 +209,12 @@ async function fetchAircraft() {
 async function init() {
   await detectLocation();
   fetchAircraft();
-  setInterval(fetchAircraft, 12000);
+  // Poll every 15 seconds (dead reckoning keeps movement smooth in between)
+  setInterval(fetchAircraft, 15000);
 }
 
 init();
 
-// Helper to draw crisp text with a dark backing
 function drawLabel(text, x, y, fillStyle, font) {
   ctx.font = font;
   ctx.lineJoin = 'round';
@@ -237,19 +276,21 @@ function draw() {
   ctx.stroke();
   ctx.restore();
 
-  // Pulsing ring radius for Gama / Air Ambulances
   const pulseRadius = 10 + Math.sin(Date.now() / 220) * 4;
+
+  // Cap extrapolation at 90 seconds so planes don't drift endlessly if Wi-Fi drops
+  const elapsedSec = Math.min((Date.now() - lastFetchTime) / 1000, 90);
+  const elapsedHours = elapsedSec / 3600;
 
   // Plot Aircraft
   aircraft.forEach(function(plane) {
-    const pos = latLonToXY(plane.lat, plane.lon);
+    const pos = getPlaneScreenPos(plane, elapsedHours);
     if (pos.dist > MAX_RANGE_NM) return;
 
     const highlighted = isGamaOrHems(plane);
     const blipColor = highlighted ? '#ffb700' : '#00ff41';
     const textColor = highlighted ? '#ffd56b' : '#d8ffe2';
 
-    // Pulsing highlight ring if Gama / Air Ambulance
     if (highlighted) {
       ctx.strokeStyle = 'rgba(255, 183, 0, 0.85)';
       ctx.lineWidth = 2;
@@ -258,7 +299,6 @@ function draw() {
       ctx.stroke();
     }
 
-    // Aircraft blip
     ctx.fillStyle = blipColor;
     ctx.shadowColor = blipColor;
     ctx.shadowBlur = highlighted ? 14 : 10;
@@ -267,7 +307,6 @@ function draw() {
     ctx.fill();
     ctx.shadowBlur = 0;
 
-    // Heading vector line
     if (plane.track !== undefined) {
       const rad = (plane.track - 90) * Math.PI / 180;
       ctx.strokeStyle = blipColor;
@@ -278,7 +317,6 @@ function draw() {
       ctx.stroke();
     }
 
-    // Callsign & Altitude
     const callsign = (plane.flight || plane.r || plane.hex || '').trim();
     const alt = plane.alt_baro ? Math.round(plane.alt_baro / 100) + "FL" : '';
     
