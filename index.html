@@ -20,11 +20,11 @@
   canvas { display: block; }
   #hud {
     position: absolute;
-    top: 14px;
-    left: 16px;
-    font-size: 15px;
+    top: 10px;
+    left: 12px;
+    font-size: 14px;
     font-weight: bold;
-    line-height: 1.45;
+    line-height: 1.4;
     text-shadow: 0 0 6px #00ff41;
     pointer-events: none;
   }
@@ -34,8 +34,8 @@
   }
   #status {
     position: absolute;
-    bottom: 14px;
-    right: 16px;
+    bottom: 10px;
+    right: 12px;
     font-size: 13px;
     font-weight: bold;
     opacity: 0.9;
@@ -49,7 +49,7 @@
 
 <div id="hud">
   <div id="loc">LOC: ACQUIRING POSITION...</div>
-  <div>RNG: 60 NM (RINGS: 15/30/60)</div>
+  <div>RNG: 40 NM (RINGS: 10/20/40)</div>
   <div id="count">TRG: SCANNING...</div>
   <div id="hems-hud"></div>
 </div>
@@ -62,7 +62,7 @@ const WORKER_URL = ["https://radar-proxy", "howiethed", "workers", "dev"].join("
 // Default fallback coordinates (Glassford)
 let centerLat = 55.702;
 let centerLon = -4.028;
-const MAX_RANGE_NM = 60;
+const MAX_RANGE_NM = 40;
 
 // Known Scottish Air Ambulance / Gama Aviation registrations
 const GAMA_HEMS_REGS = [
@@ -87,7 +87,7 @@ function resize() {
   height = canvas.height = window.innerHeight;
   cx = width / 2;
   cy = height / 2;
-  radius = Math.min(cx, cy) * 0.92;
+  radius = Math.min(cx, cy) * 0.985;
 }
 window.addEventListener('resize', resize);
 resize();
@@ -190,10 +190,10 @@ function draw() {
   ctx.fillStyle = 'rgba(3, 10, 4, 0.18)';
   ctx.fillRect(0, 0, width, height);
 
-  // Range rings (15, 30, 60 NM)
+  // Range rings (10, 20, 40 NM)
   ctx.strokeStyle = 'rgba(0, 255, 65, 0.25)';
   ctx.lineWidth = 1;
-  [15, 30, 60].forEach(function(nm) {
+  [10, 20, 40].forEach(function(nm) {
     const r = (nm / MAX_RANGE_NM) * radius;
     ctx.beginPath();
     ctx.arc(cx, cy, r, 0, Math.PI * 2);
@@ -263,7 +263,7 @@ function draw() {
     ctx.shadowColor = blipColor;
     ctx.shadowBlur = highlighted ? 14 : 10;
     ctx.beginPath();
-    ctx.arc(pos.x, pos.y, highlighted ? 5.5 : 4.5, 0, Math.PI * 2);
+    ctx.arc(pos.x, pos.y, hems ? 5.5 : 4.5, 0, Math.PI * 2);
     ctx.fill();
     ctx.shadowBlur = 0;
 
