@@ -263,7 +263,7 @@ function draw() {
     ctx.shadowColor = blipColor;
     ctx.shadowBlur = highlighted ? 14 : 10;
     ctx.beginPath();
-    ctx.arc(pos.x, pos.y, hems ? 5.5 : 4.5, 0, Math.PI * 2);
+    ctx.arc(pos.x, pos.y, highlighted ? 5.5 : 4.5, 0, Math.PI * 2);
     ctx.fill();
     ctx.shadowBlur = 0;
 
