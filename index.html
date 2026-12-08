@@ -28,6 +28,10 @@
     text-shadow: 0 0 6px #00ff41;
     pointer-events: none;
   }
+  #hems-hud {
+    color: #ffb700;
+    text-shadow: 0 0 8px #ffb700;
+  }
   #status {
     position: absolute;
     bottom: 14px;
@@ -47,6 +51,7 @@
   <div id="loc">LOC: ACQUIRING POSITION...</div>
   <div>RNG: 60 NM (RINGS: 15/30/60)</div>
   <div id="count">TRG: SCANNING...</div>
+  <div id="hems-hud"></div>
 </div>
 <div id="status">INIT...</div>
 <canvas id="radar"></canvas>
@@ -59,10 +64,14 @@ let centerLat = 55.702;
 let centerLon = -4.028;
 const MAX_RANGE_NM = 60;
 
+// Known Scottish Air Ambulance / SCAA registrations (plus any HLE / HELIMED callsign)
+const HEMS_REGS = ['G-GSAS', 'G-XSAS', 'G-SASD', 'G-SASC', 'G-SCAA', 'G-PSCA', 'G-NSCA'];
+
 const canvas = document.getElementById('radar');
 const ctx = canvas.getContext('2d');
 const locEl = document.getElementById('loc');
 const countEl = document.getElementById('count');
+const hemsHudEl = document.getElementById('hems-hud');
 const statusEl = document.getElementById('status');
 
 let width, height, cx, cy, radius;
@@ -78,6 +87,18 @@ function resize() {
 }
 window.addEventListener('resize', resize);
 resize();
+
+// Check if an aircraft is an Air Ambulance (HEMS)
+function isAirAmbulance(plane) {
+  const cs = (plane.flight || '').trim().toUpperCase();
+  const reg = (plane.r || '').trim().toUpperCase();
+  const sq = String(plane.squawk || '').trim();
+
+  if (cs.indexOf('HLE') === 0 || cs.indexOf('HELIMED') === 0) return true;
+  if (sq === '0020') return true;
+  if (HEMS_REGS.indexOf(reg) !== -1) return true;
+  return false;
+}
 
 // Auto-detect approximate location via IP
 async function detectLocation() {
@@ -117,7 +138,20 @@ async function fetchAircraft() {
     if (!res.ok) throw new Error("HTTP " + res.status);
     const data = await res.json();
     aircraft = (data.ac || []).filter(function(p) { return p.lat && p.lon; });
+    
+    // Check for active Air Ambulances in range
+    const hemsList = aircraft.filter(isAirAmbulance);
     countEl.textContent = "TRG: " + aircraft.length + " ACTIVE";
+    
+    if (hemsList.length > 0) {
+      const names = hemsList.map(function(p) {
+        return (p.flight || p.r || p.hex || 'HEMS').trim();
+      }).join(', ');
+      hemsHudEl.textContent = "MEDEVAC: " + names;
+    } else {
+      hemsHudEl.textContent = "";
+    }
+
     const now = new Date();
     statusEl.textContent = "UPD: " + now.toTimeString().slice(0,8);
   } catch (err) {
@@ -133,12 +167,12 @@ async function init() {
 
 init();
 
-// Helper to draw crisp text with a dark backing so rings/lines don't obscure letters
+// Helper to draw crisp text with a dark backing
 function drawLabel(text, x, y, fillStyle, font) {
   ctx.font = font;
   ctx.lineJoin = 'round';
   ctx.lineWidth = 3.5;
-  ctx.strokeStyle = 'rgba(3, 10, 4, 0.9)';
+  ctx.strokeStyle = 'rgba(3, 10, 4, 0.92)';
   ctx.strokeText(text, x, y);
   ctx.fillStyle = fillStyle;
   ctx.fillText(text, x, y);
@@ -195,38 +229,54 @@ function draw() {
   ctx.stroke();
   ctx.restore();
 
+  // Pulsing ring radius for Air Ambulances
+  const pulseRadius = 10 + Math.sin(Date.now() / 220) * 4;
+
   // Plot Aircraft
   aircraft.forEach(function(plane) {
     const pos = latLonToXY(plane.lat, plane.lon);
     if (pos.dist > MAX_RANGE_NM) return;
 
-    // Larger aircraft blip
-    ctx.fillStyle = '#00ff41';
-    ctx.shadowColor = '#00ff41';
-    ctx.shadowBlur = 10;
+    const hems = isAirAmbulance(plane);
+    const blipColor = hems ? '#ffb700' : '#00ff41';
+    const textColor = hems ? '#ffd56b' : '#d8ffe2';
+
+    // Pulsing highlight ring if Air Ambulance
+    if (hems) {
+      ctx.strokeStyle = 'rgba(255, 183, 0, 0.85)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y, pulseRadius, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Aircraft blip
+    ctx.fillStyle = blipColor;
+    ctx.shadowColor = blipColor;
+    ctx.shadowBlur = hems ? 14 : 10;
     ctx.beginPath();
-    ctx.arc(pos.x, pos.y, 4.5, 0, Math.PI * 2);
+    ctx.arc(pos.x, pos.y, hems ? 5.5 : 4.5, 0, Math.PI * 2);
     ctx.fill();
     ctx.shadowBlur = 0;
 
     // Heading vector line
     if (plane.track !== undefined) {
       const rad = (plane.track - 90) * Math.PI / 180;
-      ctx.strokeStyle = '#00ff41';
-      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = blipColor;
+      ctx.lineWidth = hems ? 2.2 : 1.6;
       ctx.beginPath();
       ctx.moveTo(pos.x, pos.y);
       ctx.lineTo(pos.x + Math.cos(rad) * 18, pos.y + Math.sin(rad) * 18);
       ctx.stroke();
     }
 
-    // Bigger, high-contrast Callsign & Altitude
-    const callsign = (plane.flight || plane.hex || '').trim();
+    // Callsign & Altitude
+    const callsign = (plane.flight || plane.r || plane.hex || '').trim();
     const alt = plane.alt_baro ? Math.round(plane.alt_baro / 100) + "FL" : '';
     
-    drawLabel(callsign, pos.x + 9, pos.y - 2, '#d8ffe2', 'bold 15px Courier New');
+    drawLabel(callsign, pos.x + 11, pos.y - 2, textColor, hems ? 'bold 16px Courier New' : 'bold 15px Courier New');
     if (alt) {
-      drawLabel(alt, pos.x + 9, pos.y + 13, '#00ff41', 'bold 13px Courier New');
+      drawLabel(alt, pos.x + 11, pos.y + 14, blipColor, 'bold 13px Courier New');
     }
   });
 
