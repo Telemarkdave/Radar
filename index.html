@@ -22,8 +22,9 @@
     position: absolute;
     top: 14px;
     left: 16px;
-    font-size: 13px;
-    line-height: 1.4;
+    font-size: 15px;
+    font-weight: bold;
+    line-height: 1.45;
     text-shadow: 0 0 6px #00ff41;
     pointer-events: none;
   }
@@ -31,7 +32,8 @@
     position: absolute;
     bottom: 14px;
     right: 16px;
-    font-size: 12px;
+    font-size: 13px;
+    font-weight: bold;
     opacity: 0.9;
     pointer-events: none;
     max-width: 80vw;
@@ -80,17 +82,18 @@ resize();
 // Auto-detect approximate location via IP
 async function detectLocation() {
   try {
-    const res = await fetch('https://ipwho.is');
+    const ipHost = ["https://ipwho", "is"].join(".");
+    const res = await fetch(ipHost);
     const data = await res.json();
     if (data.success && data.latitude && data.longitude) {
       centerLat = parseFloat(data.latitude);
       centerLon = parseFloat(data.longitude);
       const city = (data.city || 'AUTO').toUpperCase();
-      locEl.textContent = `LOC: ${city} (${centerLat.toFixed(2)}N ${Math.abs(centerLon).toFixed(2)}W)`;
+      locEl.textContent = "LOC: " + city + " (" + centerLat.toFixed(2) + "N " + Math.abs(centerLon).toFixed(2) + "W)";
       return;
     }
   } catch (e) {}
-  locEl.textContent = `LOC: GLASSFORD (${centerLat.toFixed(2)}N ${Math.abs(centerLon).toFixed(2)}W)`;
+  locEl.textContent = "LOC: GLASSFORD (" + centerLat.toFixed(2) + "N " + Math.abs(centerLon).toFixed(2) + "W)";
 }
 
 function latLonToXY(lat, lon) {
@@ -107,18 +110,18 @@ function latLonToXY(lat, lon) {
 async function fetchAircraft() {
   const latStr = Number(centerLat).toFixed(3);
   const lonStr = Number(centerLon).toFixed(3);
-  const url = `${WORKER_URL}?lat=${latStr}&lon=${lonStr}&dist=${MAX_RANGE_NM}`;
+  const url = WORKER_URL + "?lat=" + latStr + "&lon=" + lonStr + "&dist=" + MAX_RANGE_NM;
 
   try {
     const res = await fetch(url);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!res.ok) throw new Error("HTTP " + res.status);
     const data = await res.json();
-    aircraft = (data.ac || []).filter(p => p.lat && p.lon);
-    countEl.textContent = `TRG: ${aircraft.length} ACTIVE`;
+    aircraft = (data.ac || []).filter(function(p) { return p.lat && p.lon; });
+    countEl.textContent = "TRG: " + aircraft.length + " ACTIVE";
     const now = new Date();
-    statusEl.textContent = `UPD: ${now.toTimeString().slice(0,8)}`;
+    statusEl.textContent = "UPD: " + now.toTimeString().slice(0,8);
   } catch (err) {
-    statusEl.textContent = `ERR: ${err.message || err}`;
+    statusEl.textContent = "ERR: " + (err.message || err);
   }
 }
 
@@ -130,6 +133,17 @@ async function init() {
 
 init();
 
+// Helper to draw crisp text with a dark backing so rings/lines don't obscure letters
+function drawLabel(text, x, y, fillStyle, font) {
+  ctx.font = font;
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = 3.5;
+  ctx.strokeStyle = 'rgba(3, 10, 4, 0.9)';
+  ctx.strokeText(text, x, y);
+  ctx.fillStyle = fillStyle;
+  ctx.fillText(text, x, y);
+}
+
 function draw() {
   ctx.fillStyle = 'rgba(3, 10, 4, 0.18)';
   ctx.fillRect(0, 0, width, height);
@@ -137,15 +151,15 @@ function draw() {
   // Range rings (15, 30, 60 NM)
   ctx.strokeStyle = 'rgba(0, 255, 65, 0.25)';
   ctx.lineWidth = 1;
-  [15, 30, 60].forEach(nm => {
+  [15, 30, 60].forEach(function(nm) {
     const r = (nm / MAX_RANGE_NM) * radius;
     ctx.beginPath();
     ctx.arc(cx, cy, r, 0, Math.PI * 2);
     ctx.stroke();
 
-    ctx.fillStyle = 'rgba(0, 255, 65, 0.5)';
-    ctx.font = '11px Courier New';
-    ctx.fillText(`${nm}NM`, cx + 4, cy - r + 12);
+    ctx.fillStyle = 'rgba(0, 255, 65, 0.65)';
+    ctx.font = 'bold 13px Courier New';
+    ctx.fillText(nm + "NM", cx + 6, cy - r + 15);
   });
 
   // Crosshairs
@@ -182,36 +196,37 @@ function draw() {
   ctx.restore();
 
   // Plot Aircraft
-  aircraft.forEach(plane => {
+  aircraft.forEach(function(plane) {
     const pos = latLonToXY(plane.lat, plane.lon);
     if (pos.dist > MAX_RANGE_NM) return;
 
+    // Larger aircraft blip
     ctx.fillStyle = '#00ff41';
     ctx.shadowColor = '#00ff41';
-    ctx.shadowBlur = 8;
+    ctx.shadowBlur = 10;
     ctx.beginPath();
-    ctx.arc(pos.x, pos.y, 3.5, 0, Math.PI * 2);
+    ctx.arc(pos.x, pos.y, 4.5, 0, Math.PI * 2);
     ctx.fill();
     ctx.shadowBlur = 0;
 
+    // Heading vector line
     if (plane.track !== undefined) {
       const rad = (plane.track - 90) * Math.PI / 180;
       ctx.strokeStyle = '#00ff41';
-      ctx.lineWidth = 1.2;
+      ctx.lineWidth = 1.6;
       ctx.beginPath();
       ctx.moveTo(pos.x, pos.y);
-      ctx.lineTo(pos.x + Math.cos(rad) * 14, pos.y + Math.sin(rad) * 14);
+      ctx.lineTo(pos.x + Math.cos(rad) * 18, pos.y + Math.sin(rad) * 18);
       ctx.stroke();
     }
 
+    // Bigger, high-contrast Callsign & Altitude
     const callsign = (plane.flight || plane.hex || '').trim();
-    const alt = plane.alt_baro ? `${Math.round(plane.alt_baro / 100)}FL` : '';
-    ctx.fillStyle = '#a8ffbe';
-    ctx.font = '11px Courier New';
-    ctx.fillText(callsign, pos.x + 7, pos.y - 2);
+    const alt = plane.alt_baro ? Math.round(plane.alt_baro / 100) + "FL" : '';
+    
+    drawLabel(callsign, pos.x + 9, pos.y - 2, '#d8ffe2', 'bold 15px Courier New');
     if (alt) {
-      ctx.fillStyle = 'rgba(0, 255, 65, 0.75)';
-      ctx.fillText(alt, pos.x + 7, pos.y + 9);
+      drawLabel(alt, pos.x + 9, pos.y + 13, '#00ff41', 'bold 13px Courier New');
     }
   });
 
