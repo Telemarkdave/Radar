@@ -354,7 +354,8 @@ function draw() {
     }
 
     const callsign = (plane.flight || plane.r || plane.hex || '').trim();
-    const alt = plane.alt_baro ? Math.round(plane.alt_baro / 100) + "FL" : '';
+    const alt = plane.alt_baro === 'ground' ? 'GND' : (typeof plane.alt_baro === 'number' ? Math.round(plane.alt_baro / 100) + "FL" : '');
+
     
     drawLabel(callsign, pos.x + 11, pos.y - 2, textColor, highlighted ? 'bold 16px Courier New' : 'bold 15px Courier New');
     if (alt) {
