@@ -61,7 +61,7 @@
 
 <div id="hud">
   <div id="loc">LOC: ACQUIRING POSITION...</div>
-  <div>RNG: 40 NM (RINGS: 10/20/40)</div>
+  <div>RNG: 20 NM (RINGS: 5/10/20)</div>
   <div id="count">TRG: SCANNING...</div>
   <div id="hems-hud"></div>
 </div>
@@ -73,7 +73,7 @@ const WORKER_URL = '/api/planes';
 
 let centerLat = 55.702;
 let centerLon = -4.028;
-const MAX_RANGE_NM = 40;
+const MAX_RANGE_NM = 20;
 
 const IDLE_DIM_MS = 30000;
 const dimmerEl = document.getElementById('dimmer');
@@ -273,7 +273,7 @@ function draw() {
 
   ctx.strokeStyle = 'rgba(0, 255, 65, 0.25)';
   ctx.lineWidth = 1;
-  [10, 20, 40].forEach(function(nm) {
+  [5, 10, 20].forEach(function(nm) {
     const r = (nm / MAX_RANGE_NM) * radius;
     ctx.beginPath();
     ctx.arc(cx, cy, r, 0, Math.PI * 2);
