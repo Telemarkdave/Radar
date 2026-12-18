@@ -319,7 +319,10 @@ function draw() {
   const elapsedSec = Math.min((Date.now() - lastFetchTime) / 1000, 90);
   const elapsedHours = elapsedSec / 3600;
 
-  aircraft.forEach(function(plane) {
+  const sortedAircraft = aircraft.slice().sort(function(a, b) {
+  return (isGamaOrHems(a) ? 1 : 0) - (isGamaOrHems(b) ? 1 : 0);
+});
+sortedAircraft.forEach(function(plane) {
     const pos = getPlaneScreenPos(plane, elapsedHours);
     if (pos.dist > MAX_RANGE_NM) return;
 
