@@ -60,7 +60,7 @@
 <body>
 
 <div id="hud">
-  <div id="loc">LOC: ACQUIRING POSITION...</div>
+  <div id="loc">LOC: GLASSFORD (55.70N 4.03W)</div>
   <div>RNG: 20 NM (RINGS: 5/10/20)</div>
   <div id="count">TRG: SCANNING...</div>
   <div id="hems-hud"></div>
@@ -71,6 +71,7 @@
 <script>
 const WORKER_URL = '/api/planes';
 
+// Default coordinates: Glassford (supports ?loc=inverness in URL when they move)
 let centerLat = 55.702;
 let centerLon = -4.028;
 const MAX_RANGE_NM = 20;
@@ -131,20 +132,20 @@ function isGamaOrHems(plane) {
   return false;
 }
 
-async function detectLocation() {
-  try {
-    const ipHost = ["https://ipwho", "is"].join(".");
-    const res = await fetch(ipHost);
-    const data = await res.json();
-    if (data.success && data.latitude && data.longitude) {
-      centerLat = parseFloat(data.latitude);
-      centerLon = parseFloat(data.longitude);
-      const city = (data.city || 'AUTO').toUpperCase();
-      locEl.textContent = "LOC: " + city + " (" + centerLat.toFixed(2) + "N " + Math.abs(centerLon).toFixed(2) + "W)";
-      return;
-    }
-  } catch (e) {}
-  locEl.textContent = "LOC: GLASSFORD (" + centerLat.toFixed(2) + "N " + Math.abs(centerLon).toFixed(2) + "W)";
+function setLocation() {
+  const params = new URLSearchParams(window.location.search);
+  const preset = (params.get('loc') || '').toLowerCase();
+
+  if (preset === 'inverness') {
+    centerLat = 57.478;
+    centerLon = -4.225;
+    locEl.textContent = "LOC: INVERNESS (57.48N 4.23W)";
+    return;
+  }
+
+  centerLat = 55.702;
+  centerLon = -4.028;
+  locEl.textContent = "LOC: GLASSFORD (55.70N 4.03W)";
 }
 
 function getPlaneScreenPos(plane, elapsedHours) {
@@ -166,91 +167,42 @@ function getPlaneScreenPos(plane, elapsedHours) {
   };
 }
 
-function updateAircraftList(list, sourceTag) {
-  aircraft = list.filter(function(p) { return p.lat && p.lon; });
-  lastFetchTime = Date.now();
-
-  const hemsList = aircraft.filter(isGamaOrHems);
-  countEl.textContent = "TRG: " + aircraft.length + " ACTIVE";
-
-  if (hemsList.length > 0) {
-    const names = hemsList.map(function(p) {
-      const cs = (p.flight || '').trim();
-      const reg = (p.r || '').trim();
-      return cs && reg && cs !== reg ? cs + " (" + reg + ")" : (cs || reg || p.hex);
-    }).join(', ');
-    hemsHudEl.textContent = "GAMA/HEMS: " + names;
-    wakeScreen();
-  } else {
-    hemsHudEl.textContent = "";
-  }
-
-  const now = new Date();
-  statusEl.textContent = "UPD: " + now.toTimeString().slice(0,8) + " [" + sourceTag + "]";
-}
-
 async function fetchAircraft() {
   const latStr = Number(centerLat).toFixed(3);
   const lonStr = Number(centerLon).toFixed(3);
+  const url = WORKER_URL + "?lat=" + latStr + "&lon=" + lonStr + "&dist=" + MAX_RANGE_NM;
 
   try {
-    const fiHost = ["https://opendata", "adsb", "fi"].join(".");
-    const fiUrl = fiHost + "/api/v2/lat/" + latStr + "/lon/" + lonStr + "/dist/" + MAX_RANGE_NM;
-    const res = await fetch(fiUrl);
-    if (res.ok) {
-      const data = await res.json();
-      if (data && Array.isArray(data.ac)) {
-        updateAircraftList(data.ac, "FI");
-        return;
-      }
-    }
-  } catch (e) {}
-
-  try {
-    const degLat = (MAX_RANGE_NM + 5) / 60;
-    const degLon = (MAX_RANGE_NM + 5) / (60 * Math.cos(centerLat * Math.PI / 180));
-    const osHost = ["https://opensky-network", "org"].join(".");
-    const osUrl = osHost + "/api/states/all?lamin=" + (centerLat - degLat).toFixed(4) +
-                  "&lomin=" + (centerLon - degLon).toFixed(4) +
-                  "&lamax=" + (centerLat + degLat).toFixed(4) +
-                  "&lomax=" + (centerLon + degLon).toFixed(4);
-    const res = await fetch(osUrl);
-    if (res.ok) {
-      const raw = await res.json();
-      const ac = (raw.states || [])
-        .filter(function(s) { return s[5] !== null && s[6] !== null && !s[8]; })
-        .map(function(s) {
-          return {
-            hex: (s[0] || "").trim(),
-            flight: (s[1] || "").trim(),
-            lon: s[5],
-            lat: s[6],
-            alt_baro: s[7] ? Math.round(s[7] * 3.28084) : null,
-            gs: s[9] ? Math.round(s[9] * 1.94384) : undefined,
-            track: s[10] !== null ? s[10] : undefined
-          };
-        });
-      updateAircraftList(ac, "OS");
-      return;
-    }
-  } catch (e) {}
-
-  try {
-    const url = WORKER_URL + "?lat=" + latStr + "&lon=" + lonStr + "&dist=" + MAX_RANGE_NM;
     const res = await fetch(url);
     if (!res.ok) throw new Error("HTTP " + res.status);
     const data = await res.json();
-    if (data && Array.isArray(data.ac)) {
-      updateAircraftList(data.ac, "CF");
-      return;
+    aircraft = (data.ac || []).filter(function(p) { return p.lat && p.lon; });
+    lastFetchTime = Date.now();
+
+    const hemsList = aircraft.filter(isGamaOrHems);
+    countEl.textContent = "TRG: " + aircraft.length + " ACTIVE";
+
+    if (hemsList.length > 0) {
+      const names = hemsList.map(function(p) {
+        const cs = (p.flight || '').trim();
+        const reg = (p.r || '').trim();
+        return cs && reg && cs !== reg ? cs + " (" + reg + ")" : (cs || reg || p.hex);
+      }).join(', ');
+      hemsHudEl.textContent = "GAMA/HEMS: " + names;
+      wakeScreen();
+    } else {
+      hemsHudEl.textContent = "";
     }
+
+    const now = new Date();
+    statusEl.textContent = "UPD: " + now.toTimeString().slice(0,8);
   } catch (err) {
     statusEl.textContent = "ERR: " + (err.message || err);
   }
 }
 
-async function init() {
-  await detectLocation();
+function init() {
+  setLocation();
   fetchAircraft();
   setInterval(fetchAircraft, 12000);
 }
@@ -271,6 +223,7 @@ function draw() {
   ctx.fillStyle = 'rgba(3, 10, 4, 0.18)';
   ctx.fillRect(0, 0, width, height);
 
+  // Range rings (5, 10, 20 NM)
   ctx.strokeStyle = 'rgba(0, 255, 65, 0.25)';
   ctx.lineWidth = 1;
   [5, 10, 20].forEach(function(nm) {
@@ -284,6 +237,7 @@ function draw() {
     ctx.fillText(nm + "NM", cx + 6, cy - r + 15);
   });
 
+  // Crosshairs
   ctx.beginPath();
   ctx.moveTo(cx - radius, cy);
   ctx.lineTo(cx + radius, cy);
@@ -291,6 +245,7 @@ function draw() {
   ctx.lineTo(cx, cy + radius);
   ctx.stroke();
 
+  // Rotating sweep beam
   sweepAngle = (sweepAngle + 0.025) % (Math.PI * 2);
   ctx.save();
   ctx.translate(cx, cy);
@@ -319,10 +274,12 @@ function draw() {
   const elapsedSec = Math.min((Date.now() - lastFetchTime) / 1000, 90);
   const elapsedHours = elapsedSec / 3600;
 
+  // Draw highlighted Gama/HEMS aircraft last so they always appear on top
   const sortedAircraft = aircraft.slice().sort(function(a, b) {
-  return (isGamaOrHems(a) ? 1 : 0) - (isGamaOrHems(b) ? 1 : 0);
-});
-sortedAircraft.forEach(function(plane) {
+    return (isGamaOrHems(a) ? 1 : 0) - (isGamaOrHems(b) ? 1 : 0);
+  });
+
+  sortedAircraft.forEach(function(plane) {
     const pos = getPlaneScreenPos(plane, elapsedHours);
     if (pos.dist > MAX_RANGE_NM) return;
 
@@ -357,8 +314,9 @@ sortedAircraft.forEach(function(plane) {
     }
 
     const callsign = (plane.flight || plane.r || plane.hex || '').trim();
-    const alt = plane.alt_baro === 'ground' ? 'GND' : (typeof plane.alt_baro === 'number' ? Math.round(plane.alt_baro).toLocaleString() + "ft" : '');
-
+    const alt = plane.alt_baro === 'ground'
+      ? 'GND'
+      : (typeof plane.alt_baro === 'number' ? Math.round(plane.alt_baro).toLocaleString() + "ft" : '');
     
     drawLabel(callsign, pos.x + 11, pos.y - 2, textColor, highlighted ? 'bold 16px Courier New' : 'bold 15px Courier New');
     if (alt) {
